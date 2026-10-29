@@ -32,6 +32,49 @@ export interface AttachedInstance {
 
 const attachedTextareas = new WeakMap<HTMLTextAreaElement, AttachedInstance>();
 
+const TINYMCE_CONTAINER_SELECTOR = ".tox-tinymce, .mce-tinymce, .mceEditor";
+
+function getEditorScope(textarea: HTMLTextAreaElement): Element | null {
+  return (
+    textarea.closest("fieldset") ??
+    textarea.closest("form") ??
+    textarea.parentElement
+  );
+}
+
+function hasVisibleTinyMceContainer(textarea: HTMLTextAreaElement): boolean {
+  const containers = textarea.parentElement?.querySelectorAll<HTMLElement>(
+    TINYMCE_CONTAINER_SELECTOR
+  );
+  if (!containers || containers.length === 0) {
+    return false;
+  }
+  return Array.from(containers).some(
+    (container) => !container.hidden && container.style.display !== "none"
+  );
+}
+
+/**
+ * Detects whether AO3's Rich Text editor (TinyMCE) is currently active for `textarea`
+ * instead of the raw HTML editor.
+ */
+export function isRichTextEditorActive(textarea: HTMLTextAreaElement): boolean {
+  if (textarea.style.display === "none") {
+    return true;
+  }
+
+  if (hasVisibleTinyMceContainer(textarea)) {
+    return true;
+  }
+
+  const editorScope = getEditorScope(textarea);
+  if (editorScope?.querySelector(".rtf-html-switch .rtf-link.current") != null) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Attaches the AO3 Accessibility Helper warning panel and listeners to a single work HTML `<textarea>`.
  */
@@ -49,6 +92,7 @@ export function attachToWorkTextarea(
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingRafId: number | null = null;
   let lastRenderedHtml: string | null = null;
+  let lastRichTextMode: boolean | null = null;
 
   function cancelPendingAsync(): void {
     if (debounceTimer !== null) {
@@ -66,6 +110,14 @@ export function attachToWorkTextarea(
 
   function runCheckNow(): void {
     cancelPendingAsync();
+    if (isRichTextEditorActive(textarea)) {
+      lastRichTextMode = true;
+      lastRenderedHtml = null;
+      panel.showRichTextUnavailable();
+      return;
+    }
+
+    lastRichTextMode = false;
     const rawHtml = textarea.value;
     const warnings = analyzeHtml(rawHtml);
     lastRenderedHtml = rawHtml;
@@ -78,7 +130,16 @@ export function attachToWorkTextarea(
    * has already been rendered (preserving keyboard focus when Tabbing into the panel).
    */
   function flushPendingCheck(): void {
-    if (textarea.value === lastRenderedHtml) {
+    if (isRichTextEditorActive(textarea)) {
+      if (lastRichTextMode === true) {
+        cancelPendingAsync();
+        return;
+      }
+      runCheckNow();
+      return;
+    }
+
+    if (lastRichTextMode === false && textarea.value === lastRenderedHtml) {
       cancelPendingAsync();
       return;
     }
@@ -86,6 +147,15 @@ export function attachToWorkTextarea(
   }
 
   function scheduleCheck(): void {
+    if (isRichTextEditorActive(textarea)) {
+      if (lastRichTextMode !== true) {
+        runCheckNow();
+      } else {
+        cancelPendingAsync();
+      }
+      return;
+    }
+
     if (debounceMs <= 0) {
       runCheckNow();
       return;
@@ -106,6 +176,37 @@ export function attachToWorkTextarea(
     }, debounceMs);
   }
 
+  function syncEditorMode(): void {
+    const richTextActive = isRichTextEditorActive(textarea);
+    if (richTextActive !== lastRichTextMode) {
+      runCheckNow();
+    }
+  }
+
+  let modeObserver: MutationObserver | null = null;
+  if (typeof MutationObserver === "function") {
+    modeObserver = new MutationObserver(syncEditorMode);
+    modeObserver.observe(textarea, {
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
+    if (textarea.parentElement) {
+      modeObserver.observe(textarea.parentElement, {
+        childList: true,
+      });
+    }
+    const rtfSwitch = getEditorScope(textarea)?.querySelector(
+      ".rtf-html-switch"
+    );
+    if (rtfSwitch) {
+      modeObserver.observe(rtfSwitch, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ["class"],
+      });
+    }
+  }
+
   textarea.addEventListener("input", scheduleCheck);
   textarea.addEventListener("change", flushPendingCheck);
   textarea.addEventListener("blur", flushPendingCheck);
@@ -119,6 +220,7 @@ export function attachToWorkTextarea(
     runCheckNow,
     destroy() {
       cancelPendingAsync();
+      modeObserver?.disconnect();
       textarea.removeEventListener("input", scheduleCheck);
       textarea.removeEventListener("change", flushPendingCheck);
       textarea.removeEventListener("blur", flushPendingCheck);

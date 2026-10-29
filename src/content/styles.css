@@ -74,7 +74,8 @@ textarea:has(~ .ao3-a11y-panel) {
 }
 
 .ao3-a11y-empty-note,
-.ao3-a11y-clean-note {
+.ao3-a11y-clean-note,
+.ao3-a11y-rich-text-note {
   margin: 0 !important;
   padding: 0.5rem 0.65rem !important;
 }

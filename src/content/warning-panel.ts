@@ -7,6 +7,8 @@ export interface WarningPanelController {
   readonly element: HTMLElement;
   /** Updates the panel with the latest warnings and current textarea value */
   update(warnings: readonly A11yWarning[], rawHtml: string): void;
+  /** Displays a notice that violations cannot be shown while the Rich Text editor is active */
+  showRichTextUnavailable(): void;
   /** Removes the panel from the DOM */
   destroy(): void;
 }
@@ -120,6 +122,9 @@ function findPanelInsertionAnchor(textarea: HTMLTextAreaElement): Element {
     if (
       next.classList.contains("LV_validation_message") ||
       next.classList.contains("character_counter") ||
+      next.classList.contains("tox-tinymce") ||
+      next.classList.contains("mce-tinymce") ||
+      next.classList.contains("mceEditor") ||
       tag === "script"
     ) {
       anchor = next;
@@ -347,6 +352,27 @@ export function createWarningPanel(
     }
   }
 
+  function showRichTextUnavailable(): void {
+    body.replaceChildren();
+
+    section.dataset["ao3A11yState"] = "rich-text";
+    statusBadge.dataset["ao3A11yStatus"] = "rich-text";
+    const richTextSummary = "Unavailable in Rich Text editor";
+    statusBadge.textContent = richTextSummary;
+
+    if (lastAnnouncedSummary !== richTextSummary) {
+      liveRegion.textContent =
+        "AO3 Accessibility Check: Cannot show violations in the Rich Text editor. Switch to the HTML editor to check your work.";
+      lastAnnouncedSummary = richTextSummary;
+    }
+
+    const richTextNote = doc.createElement("p");
+    richTextNote.className = "notice ao3-a11y-rich-text-note";
+    richTextNote.textContent =
+      "AO3 Accessibility Helper cannot show violations while you use the Rich Text editor. Switch to the HTML editor to check your work and highlight issues.";
+    body.appendChild(richTextNote);
+  }
+
   function destroy(): void {
     section.remove();
   }
@@ -354,6 +380,7 @@ export function createWarningPanel(
   return {
     element: section,
     update,
+    showRichTextUnavailable,
     destroy,
   };
 }

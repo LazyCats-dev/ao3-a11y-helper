@@ -2,7 +2,10 @@ import { getRequiredElement, runAxe } from "./setup.ts";
 import "../src/content/styles.css";
 import { commands, page, userEvent } from "vitest/browser";
 import { beforeEach, describe, expect, test } from "vitest";
-import { initAo3A11yHelper } from "../src/content/index.ts";
+import {
+  initAo3A11yHelper,
+  isRichTextEditorActive,
+} from "../src/content/index.ts";
 import {
   createWarningPanel,
   resolvePanelHeadingTag,
@@ -894,5 +897,304 @@ describe("AO3 warning panel UI & content script integration", () => {
     } finally {
       ao3FormStyle.remove();
     }
+  });
+
+  test("shows an unavailable notice when switching to the AO3 Rich Text editor and restores findings when switching back to HTML", async () => {
+    const rtfSwitchFixtureCss = `
+      .rtf-html-switch { list-style: none; display: flex; gap: 0.5rem; padding: 0; margin: 0.5rem 0; }
+      .rtf-html-switch a { display: inline-block; padding: 0.35em 0.75em; }
+    `;
+    const skinStyle = document.createElement("style");
+    skinStyle.textContent = `${AO3_DEFAULT_SITE_SKIN_CSS}\n${rtfSwitchFixtureCss}`;
+    document.head.appendChild(skinStyle);
+
+    try {
+      document.body.innerHTML = `
+        <main>
+          <h1>Post New Work</h1>
+          <form id="work-form">
+            <fieldset class="work text">
+              <legend>Work Text*</legend>
+              <ul class="rtf-html-switch actions">
+                <li><a class="rtf-link" href="#">Rich Text</a></li>
+                <li><a class="html-link current" href="#">HTML</a></li>
+              </ul>
+              <div class="rtf-html-field">
+                <label for="content">Work Text</label>
+                <textarea id="content" class="mce-editor observe_textlength large" name="work[chapter_attributes][content]"></textarea>
+                <span class="LV_validation_message LV_valid" role="alert"></span>
+                <p class="character_counter">500000 characters left</p>
+              </div>
+            </fieldset>
+          </form>
+        </main>
+      `;
+
+      initAo3A11yHelper(document, { debounceMs: 0 });
+
+      const textarea = getRequiredElement(
+        document,
+        "#content",
+        HTMLTextAreaElement
+      );
+      const rtfLink = getRequiredElement(
+        document,
+        ".rtf-link",
+        HTMLAnchorElement
+      );
+      const htmlLink = getRequiredElement(
+        document,
+        ".html-link",
+        HTMLAnchorElement
+      );
+      const panel = getRequiredElement(
+        document,
+        ".ao3-a11y-panel",
+        HTMLElement
+      );
+      const liveRegion = getRequiredElement(
+        panel,
+        '[aria-live="polite"]',
+        HTMLElement
+      );
+
+      // Start in HTML mode with a violation
+      textarea.value = '<p><img src="art.png"></p>';
+      textarea.dispatchEvent(new Event("input"));
+
+      expect(panel.dataset["ao3A11yState"]).toBe("error");
+      expect(panel.querySelector(".ao3-a11y-jump-btn")).not.toBeNull();
+
+      // Switch to Rich Text mode (TinyMCE hides textarea, inserts .tox-tinymce, AO3 moves .current to .rtf-link)
+      textarea.style.display = "none";
+      textarea.setAttribute("aria-hidden", "true");
+      const mceContainer = document.createElement("div");
+      mceContainer.className = "tox tox-tinymce";
+      mceContainer.textContent = "Rich Text Editor";
+      textarea.insertAdjacentElement("afterend", mceContainer);
+      htmlLink.classList.remove("current");
+      rtfLink.classList.add("current");
+
+      await expect.poll(() => panel.dataset["ao3A11yState"]).toBe("rich-text");
+
+      const statusBadge = getRequiredElement(
+        panel,
+        ".ao3-a11y-status",
+        HTMLElement
+      );
+      expect(statusBadge.dataset["ao3A11yStatus"]).toBe("rich-text");
+      expect(statusBadge.textContent).toBe("Unavailable in Rich Text editor");
+      expect(
+        panel.querySelector(".ao3-a11y-rich-text-note")?.textContent
+      ).toContain(
+        "AO3 Accessibility Helper cannot show violations while you use the Rich Text editor."
+      );
+      expect(panel.querySelectorAll(".ao3-a11y-item")).toHaveLength(0);
+      expect(panel.querySelectorAll(".ao3-a11y-jump-btn")).toHaveLength(0);
+      expect(panel.querySelectorAll(".ao3-a11y-fix-btn")).toHaveLength(0);
+      expect(liveRegion.textContent).toBe(
+        "AO3 Accessibility Check: Cannot show violations in the Rich Text editor. Switch to the HTML editor to check your work."
+      );
+
+      // Events fired on the hidden textarea while Rich Text is active must keep the unavailable notice
+      textarea.dispatchEvent(new Event("input"));
+      textarea.dispatchEvent(new Event("change"));
+      expect(panel.dataset["ao3A11yState"]).toBe("rich-text");
+
+      expect(
+        await runAxe(document.body, {
+          rules: { "target-size": { enabled: true } },
+        })
+      ).toHaveNoViolations();
+
+      // Also verify contrast under Reversi dark skin
+      skinStyle.textContent = `${AO3_REVERSI_SITE_SKIN_CSS}\n${rtfSwitchFixtureCss}`;
+      expect(
+        await runAxe(document.body, {
+          rules: { "target-size": { enabled: true } },
+        })
+      ).toHaveNoViolations();
+
+      // Switch back to HTML mode without changing textarea.value
+      // (Note: AO3's TinyMCE remove() restores display="" and removes .tox-tinymce,
+      // but intentionally leaves aria-hidden="true" on the textarea!)
+      mceContainer.remove();
+      textarea.style.display = "";
+      rtfLink.classList.remove("current");
+      htmlLink.classList.add("current");
+
+      await expect.poll(() => panel.dataset["ao3A11yState"]).toBe("error");
+      expect(panel.querySelector(".ao3-a11y-rich-text-note")).toBeNull();
+      expect(window.getComputedStyle(textarea).display).toBe("block");
+
+      const jumpBtn = getRequiredElement(
+        panel,
+        ".ao3-a11y-jump-btn",
+        HTMLButtonElement
+      );
+      jumpBtn.click();
+      expect(document.activeElement).toBe(textarea);
+      expect(
+        textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)
+      ).toBe('<img src="art.png">');
+
+      expect(
+        await runAxe(panel, {
+          rules: { "target-size": { enabled: true } },
+        })
+      ).toHaveNoViolations();
+
+      // Switch to Rich Text, edit textarea.value in background, and switch back to HTML
+      // (still keeping TinyMCE's leftover aria-hidden="true")
+      textarea.style.display = "none";
+      textarea.setAttribute("aria-hidden", "true");
+      textarea.insertAdjacentElement("afterend", mceContainer);
+      htmlLink.classList.remove("current");
+      rtfLink.classList.add("current");
+
+      await expect.poll(() => panel.dataset["ao3A11yState"]).toBe("rich-text");
+
+      textarea.value = "<p>***</p>";
+      mceContainer.remove();
+      textarea.style.display = "";
+      rtfLink.classList.remove("current");
+      htmlLink.classList.add("current");
+
+      await expect.poll(() => panel.dataset["ao3A11yState"]).toBe("warning");
+      expect(panel.textContent).toContain("Non-semantic scene break");
+      expect(
+        await runAxe(panel, {
+          rules: { "target-size": { enabled: true } },
+        })
+      ).toHaveNoViolations();
+    } finally {
+      skinStyle.remove();
+    }
+  });
+
+  test("handles initial load when Rich Text editor is already active, mounts after character_counter, and cleans up observer on destroy", async () => {
+    document.body.innerHTML = `
+      <main>
+        <h1>Edit Work</h1>
+        <form id="work-form">
+          <fieldset class="work text">
+            <legend>Work Text*</legend>
+            <ul class="rtf-html-switch actions">
+              <li><a class="rtf-link current" href="#">Rich Text</a></li>
+              <li><a class="html-link" href="#">HTML</a></li>
+            </ul>
+            <div class="rtf-html-field">
+              <label for="content">Work Text</label>
+              <textarea id="content" class="mce-editor observe_textlength large" name="work[chapter_attributes][content]" style="display: none;" aria-hidden="true">&lt;p&gt;&lt;img src="art.png"&gt;&lt;/p&gt;</textarea>
+              <div class="tox tox-tinymce">Rich Text Editor</div>
+              <span class="LV_validation_message LV_valid" role="alert"></span>
+              <script type="text/javascript"></script>
+              <p class="character_counter">499970 characters left</p>
+            </div>
+          </fieldset>
+        </form>
+      </main>
+    `;
+
+    const [instance] = initAo3A11yHelper(document, { debounceMs: 0 });
+    expect(instance).toBeDefined();
+
+    const textarea = getRequiredElement(
+      document,
+      "#content",
+      HTMLTextAreaElement
+    );
+    const counter = getRequiredElement(
+      document,
+      ".character_counter",
+      HTMLElement
+    );
+    const panel = getRequiredElement(
+      document,
+      ".ao3-a11y-panel",
+      HTMLElement
+    );
+
+    expect(counter.nextElementSibling).toBe(panel);
+    expect(panel.dataset["ao3A11yState"]).toBe("rich-text");
+    expect(window.getComputedStyle(textarea).display).toBe("none");
+
+    expect(await runAxe(document.body)).toHaveNoViolations();
+
+    // Destroy and ensure subsequent DOM mutations do not recreate the panel or throw
+    instance?.destroy();
+    expect(document.querySelector(".ao3-a11y-panel")).toBeNull();
+
+    document.querySelector(".tox-tinymce")?.remove();
+    textarea.style.display = "";
+    textarea.removeAttribute("aria-hidden");
+    document.querySelector(".rtf-link")?.classList.remove("current");
+    document.querySelector(".html-link")?.classList.add("current");
+
+    await Promise.resolve();
+    expect(document.querySelector(".ao3-a11y-panel")).toBeNull();
+  });
+
+  test("isRichTextEditorActive detects each Rich Text indicator independently", () => {
+    document.body.innerHTML = `
+      <fieldset class="work text">
+        <ul class="rtf-html-switch actions">
+          <li><a class="rtf-link" href="#">Rich Text</a></li>
+          <li><a class="html-link current" href="#">HTML</a></li>
+        </ul>
+        <div class="rtf-html-field">
+          <textarea id="content" name="work[chapter_attributes][content]"></textarea>
+        </div>
+      </fieldset>
+    `;
+
+    const textarea = getRequiredElement(
+      document,
+      "#content",
+      HTMLTextAreaElement
+    );
+    const field = getRequiredElement(document, ".rtf-html-field", HTMLElement);
+    const rtfLink = getRequiredElement(
+      document,
+      ".rtf-link",
+      HTMLAnchorElement
+    );
+
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+
+    // 1. .rtf-link.current
+    rtfLink.classList.add("current");
+    expect(isRichTextEditorActive(textarea)).toBe(true);
+    rtfLink.classList.remove("current");
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+
+    // 2. Visible .tox-tinymce sibling vs hidden .tox-tinymce sibling
+    const tox = document.createElement("div");
+    tox.className = "tox-tinymce";
+    field.appendChild(tox);
+    expect(isRichTextEditorActive(textarea)).toBe(true);
+    tox.style.display = "none";
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+    tox.remove();
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+
+    // 3. .mce-tinymce sibling
+    const mce = document.createElement("div");
+    mce.className = "mce-tinymce";
+    field.appendChild(mce);
+    expect(isRichTextEditorActive(textarea)).toBe(true);
+    mce.remove();
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+
+    // 4. textarea.style.display === "none"
+    textarea.style.display = "none";
+    expect(isRichTextEditorActive(textarea)).toBe(true);
+    textarea.style.display = "";
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+
+    // 5. Leftover aria-hidden="true" on a visible textarea (AO3 TinyMCE remove() does not clear it)
+    textarea.setAttribute("aria-hidden", "true");
+    expect(isRichTextEditorActive(textarea)).toBe(false);
+    textarea.removeAttribute("aria-hidden");
   });
 });
