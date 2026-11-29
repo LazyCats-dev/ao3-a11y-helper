@@ -1,6 +1,6 @@
 {
   "name": "ao3-a11y-helper",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Browser extension that checks AO3 work HTML for common accessibility issues before posting.",
   "module": "src/linter/index.ts",
   "type": "module",
