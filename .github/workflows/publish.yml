@@ -22,6 +22,8 @@ jobs:
   build:
     name: Build, Test & Package Extensions
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pkg.outputs.version }}
 
     steps:
       - name: Checkout repository
@@ -44,7 +46,11 @@ jobs:
           bun run test
 
       - name: Package store archives
-        run: bun run package
+        id: pkg
+        run: |
+          bun run package
+          VERSION=$(bun -e 'console.log(JSON.parse(await Bun.file("package.json").text()).version)')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Upload packaged archives as workflow artifact
         uses: actions/upload-artifact@v4
@@ -80,7 +86,7 @@ jobs:
           client-id: ${{ secrets.CHROME_CLIENT_ID }}
           client-secret: ${{ secrets.CHROME_CLIENT_SECRET }}
           refresh-token: ${{ secrets.CHROME_REFRESH_TOKEN }}
-          zip-path: release/ao3-a11y-helper-chrome-v*.zip
+          zip-path: release/ao3-a11y-helper-chrome-v${{ needs.build.outputs.version }}.zip
 
   publish-firefox:
     name: Publish to Firefox Add-ons (AMO)
@@ -96,13 +102,13 @@ jobs:
           path: release
 
       - name: Upload & publish to Firefox Add-ons (Desktop & Android)
-        uses: wdzeng/firefox-addon@v2
+        uses: wdzeng/firefox-addon@v1
         with:
           addon-guid: ${{ secrets.FIREFOX_ADDON_GUID || 'ao3-a11y-helper@archiveofourown.org' }}
           jwt-issuer: ${{ secrets.FIREFOX_JWT_ISSUER }}
           jwt-secret: ${{ secrets.FIREFOX_JWT_SECRET }}
-          xpi-path: release/ao3-a11y-helper-firefox-v*.zip
-          source-file-path: release/ao3-a11y-helper-source-v*.zip
+          xpi-path: release/ao3-a11y-helper-firefox-v${{ needs.build.outputs.version }}.zip
+          source-file-path: release/ao3-a11y-helper-source-v${{ needs.build.outputs.version }}.zip
           approval-notes: "Build with Bun (`bun install && bun run build`). Outputs unpacked extension to dist/firefox."
 
   publish-edge:
@@ -124,4 +130,4 @@ jobs:
           product-id: ${{ secrets.EDGE_PRODUCT_ID }}
           client-id: ${{ secrets.EDGE_CLIENT_ID }}
           api-key: ${{ secrets.EDGE_API_KEY }}
-          zip-path: release/ao3-a11y-helper-edge-v*.zip
+          zip-path: release/ao3-a11y-helper-edge-v${{ needs.build.outputs.version }}.zip

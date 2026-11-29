@@ -156,7 +156,7 @@ Each browser `.zip` archive contains **only** the compiled `manifest.json`, `con
 
 Two GitHub Actions workflows are configured in `.github/workflows/`:
 - **[`.github/workflows/ci.yml`](./.github/workflows/ci.yml)**: Runs on every push to `main` and pull request—executes `bun run typecheck`, `bun run test` (Vitest Browser Mode in headless Chromium & Firefox), and `bun run package`.
-- **[`.github/workflows/publish.yml`](./.github/workflows/publish.yml)**: Runs automatically when a GitHub Release is published (or manually via `workflow_dispatch`) and deploys to all three extension stores in parallel using [`wdzeng/chrome-extension@v2`](https://github.com/wdzeng/chrome-extension), [`wdzeng/firefox-addon@v2`](https://github.com/wdzeng/firefox-addon), and [`wdzeng/edge-addon@v2`](https://github.com/wdzeng/edge-addon).
+- **[`.github/workflows/publish.yml`](./.github/workflows/publish.yml)**: Runs automatically when a GitHub Release is published (or manually via `workflow_dispatch`) and deploys to all three extension stores in parallel using [`wdzeng/chrome-extension@v2`](https://github.com/wdzeng/chrome-extension), [`wdzeng/firefox-addon@v1`](https://github.com/wdzeng/firefox-addon), and [`wdzeng/edge-addon@v2`](https://github.com/wdzeng/edge-addon).
 
 Configure the following repository secrets in **Settings → Secrets and variables → Actions** after completing the initial first-time manual upload on each store:
 
